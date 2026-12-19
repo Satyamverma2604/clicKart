@@ -1,18 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
 import { Link, useNavigate } from "react-router-dom";
 
 import Header from "../components/common/Header/Header";
+
 import Footer from "../components/common/Footer/Footer";
 
+import PaymentVerificationLoader from "../components/common/PaymentVerificationLoader";
+
 import { getAddresses, addAddress } from "../api/addressApi";
+
 import { getCart } from "../api/cartApi";
+
 import { createOrder } from "../api/orderApi";
+
 import { createPayment, verifyPayment } from "../api/paymentApi";
 
 import { useAuth } from "../context/useAuth";
+
 import { useToast } from "../components/common/toast/useToast";
 
 import "./Checkout.css";
+
+// ==================== INITIAL ADDRESS ====================
 
 const initialAddress = {
   houseNo: "",
@@ -24,7 +34,19 @@ const initialAddress = {
   addressType: "HOME",
 };
 
-// Load Razorpay Checkout SDK
+// ==================== PAYMENT CONFIGURATION ====================
+
+const MAX_VERIFICATION_ATTEMPTS = 4;
+
+const VERIFICATION_RETRY_DELAY = 2500;
+
+// ==================== DELAY UTILITY ====================
+
+const wait = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// ==================== LOAD RAZORPAY SDK ====================
+
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
     if (window.Razorpay) {
@@ -36,21 +58,46 @@ const loadRazorpayScript = () => {
 
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
 
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.async = true;
+
+    script.onload = () => {
+      resolve(Boolean(window.Razorpay));
+    };
+
+    script.onerror = () => {
+      script.remove();
+
+      resolve(false);
+    };
 
     document.body.appendChild(script);
   });
 };
 
+// ==================== CHECKOUT COMPONENT ====================
+
 const Checkout = () => {
   const navigate = useNavigate();
 
   const { isAuthenticated } = useAuth();
+
   const { success, error } = useToast();
 
+  // ==================== PAYMENT LOCK ====================
+
+  const paymentInProgress = useRef(false);
+
+  // ==================== ADDRESS STATES ====================
+
   const [addresses, setAddresses] = useState([]);
+
   const [selectedAddressId, setSelectedAddressId] = useState("");
+
+  const [addressForm, setAddressForm] = useState(initialAddress);
+
+  const [showAddressForm, setShowAddressForm] = useState(false);
+
+  // ==================== CART STATE ====================
 
   const [cart, setCart] = useState({
     id: null,
@@ -58,23 +105,30 @@ const Checkout = () => {
     totalAmount: 0,
   });
 
-  const [addressForm, setAddressForm] = useState(initialAddress);
+  // ==================== LOADING STATES ====================
 
   const [loading, setLoading] = useState(true);
+
   const [savingAddress, setSavingAddress] = useState(false);
+
   const [placingOrder, setPlacingOrder] = useState(false);
 
-  const [showAddressForm, setShowAddressForm] = useState(false);
-  const [pageError, setPageError] = useState("");
-  const [createdOrder, setCreatedOrder] = useState(null);
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
 
-  // Fetch saved addresses and cart details
+  const [pageError, setPageError] = useState("");
+
+  // ==================== FETCH CHECKOUT DATA ====================
+
   useEffect(() => {
     if (!isAuthenticated) {
       navigate("/login", {
         replace: true,
-        state: { from: "/checkout" },
+
+        state: {
+          from: "/checkout",
+        },
       });
+
       return;
     }
 
@@ -82,9 +136,6 @@ const Checkout = () => {
 
     const fetchCheckoutData = async () => {
       try {
-        setLoading(true);
-        setPageError("");
-
         const [addressResponse, cartResponse] = await Promise.all([
           getAddresses(),
           getCart(),
@@ -93,6 +144,7 @@ const Checkout = () => {
         if (cancelled) return;
 
         const fetchedAddresses = addressResponse.data || [];
+
         const fetchedCart = cartResponse.data;
 
         setAddresses(fetchedAddresses);
@@ -113,8 +165,7 @@ const Checkout = () => {
           setPageError("Your session has expired. Please log in again.");
         } else {
           setPageError(
-            err.response?.data?.message ||
-              "Unable to load checkout details. Please try again.",
+            err.response?.data?.message || "Unable to load checkout details.",
           );
         }
       } finally {
@@ -131,7 +182,8 @@ const Checkout = () => {
     };
   }, [isAuthenticated, navigate]);
 
-  // Handle address form changes
+  // ==================== ADDRESS CHANGE ====================
+
   const handleAddressChange = (event) => {
     const { name, value } = event.target;
 
@@ -141,14 +193,18 @@ const Checkout = () => {
     }));
   };
 
-  // Add a new delivery address
+  // ==================== ADD ADDRESS ====================
+
   const handleAddAddress = async (event) => {
     event.preventDefault();
+
+    if (savingAddress || placingOrder) return;
 
     try {
       setSavingAddress(true);
 
       const response = await addAddress(addressForm);
+
       const newAddress = response.data;
 
       setAddresses((previous) => [...previous, newAddress]);
@@ -156,21 +212,65 @@ const Checkout = () => {
       setSelectedAddressId(String(newAddress.id));
 
       setAddressForm(initialAddress);
+
       setShowAddressForm(false);
 
       success("Delivery address added successfully.");
     } catch (err) {
-      error(
-        err.response?.data?.message ||
-          "Unable to add address. Please try again.",
-      );
+      error(err.response?.data?.message || "Unable to add delivery address.");
     } finally {
       setSavingAddress(false);
     }
   };
 
-  // Create order and initiate Razorpay payment
+  // ==================== PAYMENT VERIFICATION ====================
+
+  const verifyPaymentWithRetry = async (payload) => {
+    for (let attempt = 1; attempt <= MAX_VERIFICATION_ATTEMPTS; attempt++) {
+      try {
+        const response = await verifyPayment(payload);
+
+        const result = response.data;
+
+        if (result?.status === "PAID") {
+          return result;
+        }
+
+        if (result?.status !== "PENDING") {
+          return result;
+        }
+      } catch (err) {
+        const status = err.response?.status;
+
+        // Do not retry invalid requests or
+        // authentication and authorization failures.
+
+        if (status && status < 500 && status !== 429) {
+          throw err;
+        }
+
+        if (attempt === MAX_VERIFICATION_ATTEMPTS) {
+          throw err;
+        }
+      }
+
+      if (attempt < MAX_VERIFICATION_ATTEMPTS) {
+        await wait(VERIFICATION_RETRY_DELAY);
+      }
+    }
+
+    return {
+      status: "PENDING",
+    };
+  };
+
+  // ==================== PLACE ORDER ====================
+
   const handlePlaceOrder = async () => {
+    // Prevent multiple clicks.
+
+    if (paymentInProgress.current) return;
+
     if (!selectedAddressId) {
       error("Please select a delivery address.");
       return;
@@ -181,34 +281,88 @@ const Checkout = () => {
       return;
     }
 
-    try {
-      setPlacingOrder(true);
+    if (savingAddress) {
+      error("Please wait until your address is saved.");
+      return;
+    }
 
-      // STEP 1: Create order in Spring Boot
-      // Send OrderRequest as an object, not a number.
+    paymentInProgress.current = true;
+
+    setPlacingOrder(true);
+
+    let orderCreated = false;
+
+    let orderCreationRequested = false;
+
+    let popupOpened = false;
+
+    let callbackStarted = false;
+
+    // ==================== RELEASE PAYMENT LOCK ====================
+
+    const releasePayment = () => {
+      paymentInProgress.current = false;
+
+      setPlacingOrder(false);
+
+      setIsVerifyingPayment(false);
+    };
+
+    // ==================== REDIRECT TO ORDERS ====================
+
+    const showOrderHistory = (message) => {
+      error(message);
+
+      navigate("/my-orders", {
+        replace: true,
+      });
+    };
+
+    try {
+      // ==================== LOAD SDK ====================
+
+      const scriptLoaded = await loadRazorpayScript();
+
+      if (!scriptLoaded) {
+        throw new Error("Unable to load Razorpay. Please try again.");
+      }
+
+      // ==================== CREATE ORDER ====================
+
+      orderCreationRequested = true;
+
       const orderResponse = await createOrder({
         shippingAddressId: Number(selectedAddressId),
       });
 
       const order = orderResponse.data;
 
-      // STEP 2: Create Razorpay order through backend
+      orderCreated = true;
+
+      if (!order?.id) {
+        throw new Error("Invalid order response.");
+      }
+
+      // ==================== CREATE PAYMENT ====================
+
       const paymentResponse = await createPayment(order.id);
 
       const payment = paymentResponse.data;
 
-      // STEP 3: Load Razorpay Checkout SDK
-      const isScriptLoaded = await loadRazorpayScript();
-
-      if (!isScriptLoaded) {
-        throw new Error("Unable to load Razorpay Checkout.");
+      if (
+        !payment?.razorpayOrderId ||
+        !payment?.razorpayKeyId ||
+        !Number.isFinite(Number(payment.amount)) ||
+        Number(payment.amount) <= 0
+      ) {
+        throw new Error("Unable to initialize payment.");
       }
 
-      // STEP 4: Configure Razorpay Checkout
+      // ==================== RAZORPAY OPTIONS ====================
+
       const options = {
         key: payment.razorpayKeyId,
 
-        // Razorpay expects the amount in paise.
         amount: Math.round(Number(payment.amount) * 100),
 
         currency: payment.currency,
@@ -223,71 +377,166 @@ const Checkout = () => {
           color: "#678CD1",
         },
 
-        handler: async function (razorpayResponse) {
-          try {
-            // STEP 5: Verify payment on backend
-            const verificationResponse = await verifyPayment({
-              orderId: order.id,
-              razorpayOrderId: razorpayResponse.razorpay_order_id,
-              razorpayPaymentId: razorpayResponse.razorpay_payment_id,
-              razorpaySignature: razorpayResponse.razorpay_signature,
-            });
+        // ==================== PAYMENT SUCCESS CALLBACK ====================
 
-            if (verificationResponse.data.status === "PAID") {
-              setCreatedOrder({
-                ...order,
-                status: "CONFIRMED",
-                paymentStatus: "PAID",
+        handler: async function (razorpayResponse) {
+          if (callbackStarted) return;
+
+          callbackStarted = true;
+
+          // Display full-screen verification loader.
+
+          setIsVerifyingPayment(true);
+
+          try {
+            const payload = {
+              orderId: order.id,
+
+              razorpayOrderId: razorpayResponse.razorpay_order_id,
+
+              razorpayPaymentId: razorpayResponse.razorpay_payment_id,
+
+              razorpaySignature: razorpayResponse.razorpay_signature,
+            };
+
+            if (
+              !payload.razorpayOrderId ||
+              !payload.razorpayPaymentId ||
+              !payload.razorpaySignature
+            ) {
+              showOrderHistory(
+                "Payment details are incomplete. Please check your order before paying again.",
+              );
+
+              return;
+            }
+
+            // Verify payment through backend.
+
+            const result = await verifyPaymentWithRetry(payload);
+
+            // ==================== PAYMENT CONFIRMED ====================
+
+            if (result?.status === "PAID") {
+              success("Payment successful! Your order is confirmed.");
+
+              navigate("/", {
+                replace: true,
               });
 
-              success("Payment successful! Your order is confirmed.");
-            } else {
-              error("Payment verification was unsuccessful.");
+              return;
             }
-          } catch (err) {
-            error(
-              err.response?.data?.message ||
-                "Payment verification failed. Please contact support.",
+
+            // ==================== PAYMENT PENDING ====================
+
+            if (result?.status === "PENDING") {
+              showOrderHistory(
+                "Payment verification is pending. Please do not pay again until your order is checked.",
+              );
+
+              return;
+            }
+
+            // ==================== UNCONFIRMED PAYMENT ====================
+
+            showOrderHistory(
+              "Payment could not be confirmed. Please check your order before paying again.",
             );
+          } catch (verificationError) {
+            const message = verificationError.response?.data?.message;
+
+            showOrderHistory(
+              message
+                ? `${message} Please check your order before paying again.`
+                : "Unable to verify your payment at the moment. Please check My Orders.",
+            );
+          } finally {
+            releasePayment();
           }
         },
 
+        // ==================== PAYMENT WINDOW CLOSED ====================
+
         modal: {
           ondismiss: function () {
-            error("Payment window closed. Your order is still pending.");
+            if (callbackStarted) return;
+
+            releasePayment();
+
+            showOrderHistory(
+              "Payment window closed. Please check your order before paying again.",
+            );
           },
         },
       };
 
-      // STEP 6: Open Razorpay Checkout
+      // ==================== OPEN RAZORPAY ====================
+
       const razorpay = new window.Razorpay(options);
 
+      // ==================== PAYMENT FAILURE ====================
+
       razorpay.on("payment.failed", function (response) {
+        if (callbackStarted) return;
+
         error(
-          response.error?.description || "Payment failed. Please try again.",
+          response.error?.description ||
+            "Payment failed. You may retry inside Razorpay.",
         );
       });
 
-      razorpay.open();
+      popupOpened = true;
+
+      try {
+        razorpay.open();
+      } catch (openError) {
+        popupOpened = false;
+
+        throw openError;
+      }
     } catch (err) {
-      error(
+      const message =
         err.response?.data?.message ||
-          err.message ||
-          "Unable to initiate payment. Please try again.",
-      );
+        err.message ||
+        "Unable to initiate payment.";
+
+      if (
+        orderCreated ||
+        (orderCreationRequested &&
+          (!err.response || err.response.status >= 500))
+      ) {
+        showOrderHistory(
+          `${message} Please check your orders before trying again.`,
+        );
+      } else {
+        error(message);
+      }
     } finally {
-      setPlacingOrder(false);
+      // Do not release the button while
+      // Razorpay checkout is still active.
+
+      if (!popupOpened) {
+        releasePayment();
+      }
     }
   };
 
-  // Format currency
+  // ==================== FORMAT CURRENCY ====================
+
   const formatPrice = (amount) =>
     `₹${Number(amount || 0).toLocaleString("en-IN", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })}`;
 
-  // Loading state
+  // ==================== PAYMENT VERIFICATION SCREEN ====================
+
+  if (isVerifyingPayment) {
+    return <PaymentVerificationLoader />;
+  }
+
+  // ==================== LOADING SCREEN ====================
+
   if (loading) {
     return (
       <div className="ck-checkout-page">
@@ -295,7 +544,8 @@ const Checkout = () => {
 
         <main className="ck-checkout-main">
           <div className="ck-checkout-state">
-            <div className="ck-checkout-spinner"></div>
+            <div className="ck-checkout-spinner" />
+
             <p>Loading checkout details...</p>
           </div>
         </main>
@@ -305,7 +555,8 @@ const Checkout = () => {
     );
   }
 
-  // Error state
+  // ==================== ERROR SCREEN ====================
+
   if (pageError) {
     return (
       <div className="ck-checkout-page">
@@ -314,6 +565,7 @@ const Checkout = () => {
         <main className="ck-checkout-main">
           <div className="ck-checkout-state ck-checkout-error">
             <h2>Unable to load checkout</h2>
+
             <p>{pageError}</p>
 
             <Link to="/cart" className="ck-checkout-button">
@@ -327,65 +579,15 @@ const Checkout = () => {
     );
   }
 
-  // Successful payment confirmation
-  if (createdOrder) {
-    return (
-      <div className="ck-checkout-page">
-        <Header />
-
-        <main className="ck-checkout-main">
-          <section className="ck-order-success">
-            <div className="ck-order-success-icon">✓</div>
-
-            <h1>Payment Successful!</h1>
-
-            <p>
-              Your payment has been verified successfully. Thank you for
-              shopping with clicKart!
-            </p>
-
-            <div className="ck-order-success-details">
-              <div>
-                <span>Order ID</span>
-                <strong>#{createdOrder.id}</strong>
-              </div>
-
-              <div>
-                <span>Order Status</span>
-                <strong>{createdOrder.status}</strong>
-              </div>
-
-              <div>
-                <span>Payment Status</span>
-                <strong>{createdOrder.paymentStatus}</strong>
-              </div>
-
-              <div>
-                <span>Total Amount</span>
-                <strong>{formatPrice(createdOrder.totalAmount)}</strong>
-              </div>
-            </div>
-
-            <Link to="/products" className="ck-checkout-button">
-              Continue Shopping
-            </Link>
-
-            <Link to="/cart" className="ck-checkout-back-link">
-              Back to Cart
-            </Link>
-          </section>
-        </main>
-
-        <Footer />
-      </div>
-    );
-  }
+  // ==================== MAIN CHECKOUT UI ====================
 
   return (
     <div className="ck-checkout-page">
       <Header />
 
       <main className="ck-checkout-main">
+        {/* PAGE HEADING */}
+
         <div className="ck-checkout-heading">
           <span className="ck-checkout-eyebrow">Almost there</span>
 
@@ -393,6 +595,8 @@ const Checkout = () => {
 
           <p>Confirm your delivery address and review your order.</p>
         </div>
+
+        {/* EMPTY CART */}
 
         {cart.items.length === 0 ? (
           <section className="ck-checkout-empty">
@@ -406,22 +610,27 @@ const Checkout = () => {
           </section>
         ) : (
           <div className="ck-checkout-layout">
-            {/* DELIVERY ADDRESS */}
+            {/* ==================== DELIVERY ADDRESS ==================== */}
+
             <section className="ck-checkout-address-section">
               <div className="ck-checkout-section-heading">
                 <div>
                   <span>01</span>
+
                   <h2>Delivery Address</h2>
                 </div>
 
                 <button
                   type="button"
                   className="ck-checkout-add-button"
+                  disabled={placingOrder || savingAddress}
                   onClick={() => setShowAddressForm(!showAddressForm)}
                 >
                   {showAddressForm ? "Cancel" : "+ Add Address"}
                 </button>
               </div>
+
+              {/* NO SAVED ADDRESS */}
 
               {addresses.length === 0 && !showAddressForm && (
                 <div className="ck-checkout-no-address">
@@ -437,7 +646,8 @@ const Checkout = () => {
                 </div>
               )}
 
-              {/* SAVED ADDRESSES */}
+              {/* ==================== SAVED ADDRESSES ==================== */}
+
               {addresses.map((address) => (
                 <label
                   key={address.id}
@@ -449,6 +659,7 @@ const Checkout = () => {
                     type="radio"
                     name="selectedAddress"
                     value={address.id}
+                    disabled={placingOrder}
                     checked={selectedAddressId === String(address.id)}
                     onChange={() => setSelectedAddressId(String(address.id))}
                   />
@@ -475,7 +686,8 @@ const Checkout = () => {
                 </label>
               ))}
 
-              {/* ADD NEW ADDRESS FORM */}
+              {/* ==================== ADD ADDRESS FORM ==================== */}
+
               {showAddressForm && (
                 <form
                   className="ck-checkout-address-form"
@@ -484,6 +696,8 @@ const Checkout = () => {
                   <h3>Add New Address</h3>
 
                   <div className="ck-checkout-form-grid">
+                    {/* HOUSE NUMBER */}
+
                     <div className="ck-checkout-field">
                       <label htmlFor="houseNo">House / Flat Number</label>
 
@@ -497,6 +711,8 @@ const Checkout = () => {
                         required
                       />
                     </div>
+
+                    {/* STREET */}
 
                     <div className="ck-checkout-field">
                       <label htmlFor="street">Street / Locality</label>
@@ -512,6 +728,8 @@ const Checkout = () => {
                       />
                     </div>
 
+                    {/* CITY */}
+
                     <div className="ck-checkout-field">
                       <label htmlFor="city">City</label>
 
@@ -526,6 +744,8 @@ const Checkout = () => {
                       />
                     </div>
 
+                    {/* STATE */}
+
                     <div className="ck-checkout-field">
                       <label htmlFor="state">State</label>
 
@@ -539,6 +759,8 @@ const Checkout = () => {
                         required
                       />
                     </div>
+
+                    {/* PIN CODE */}
 
                     <div className="ck-checkout-field">
                       <label htmlFor="postalCode">PIN Code</label>
@@ -556,6 +778,8 @@ const Checkout = () => {
                       />
                     </div>
 
+                    {/* COUNTRY */}
+
                     <div className="ck-checkout-field">
                       <label htmlFor="country">Country</label>
 
@@ -569,6 +793,8 @@ const Checkout = () => {
                       />
                     </div>
 
+                    {/* ADDRESS TYPE */}
+
                     <div className="ck-checkout-field">
                       <label htmlFor="addressType">Address Type</label>
 
@@ -580,16 +806,20 @@ const Checkout = () => {
                         required
                       >
                         <option value="HOME">Home</option>
+
                         <option value="WORK">Work</option>
+
                         <option value="OTHER">Other</option>
                       </select>
                     </div>
                   </div>
 
+                  {/* SAVE ADDRESS */}
+
                   <button
                     type="submit"
                     className="ck-checkout-button"
-                    disabled={savingAddress}
+                    disabled={savingAddress || placingOrder}
                   >
                     {savingAddress ? "Saving Address..." : "Save Address"}
                   </button>
@@ -597,9 +827,12 @@ const Checkout = () => {
               )}
             </section>
 
-            {/* ORDER SUMMARY */}
+            {/* ==================== ORDER SUMMARY ==================== */}
+
             <aside className="ck-checkout-summary">
               <h2>Order Summary</h2>
+
+              {/* PRODUCTS */}
 
               <div className="ck-checkout-products">
                 {cart.items.map((item) => (
@@ -615,19 +848,27 @@ const Checkout = () => {
                 ))}
               </div>
 
-              <div className="ck-checkout-summary-divider"></div>
+              <div className="ck-checkout-summary-divider" />
+
+              {/* SUBTOTAL */}
 
               <div className="ck-checkout-summary-row">
                 <span>Subtotal</span>
+
                 <strong>{formatPrice(cart.totalAmount)}</strong>
               </div>
 
+              {/* DELIVERY */}
+
               <div className="ck-checkout-summary-row">
                 <span>Delivery</span>
+
                 <strong className="ck-checkout-free">Free</strong>
               </div>
 
-              <div className="ck-checkout-summary-divider"></div>
+              <div className="ck-checkout-summary-divider" />
+
+              {/* TOTAL */}
 
               <div className="ck-checkout-summary-total">
                 <span>Total</span>
@@ -635,12 +876,18 @@ const Checkout = () => {
                 <strong>{formatPrice(cart.totalAmount)}</strong>
               </div>
 
+              {/* PAYMENT BUTTON */}
+
               <button
                 type="button"
                 className="ck-checkout-button ck-place-order-button"
                 onClick={handlePlaceOrder}
                 disabled={
-                  placingOrder || !selectedAddressId || addresses.length === 0
+                  placingOrder ||
+                  savingAddress ||
+                  isVerifyingPayment ||
+                  !selectedAddressId ||
+                  addresses.length === 0
                 }
               >
                 {placingOrder ? "Processing..." : "Place Order & Pay"}

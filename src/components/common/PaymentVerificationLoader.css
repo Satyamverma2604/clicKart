@@ -1,0 +1,360 @@
+/* =========================================
+   PAYMENT VERIFICATION OVERLAY
+========================================= */
+
+.ck-payment-verification-overlay {
+    position: fixed;
+    inset: 0;
+
+    width: 100%;
+    height: 100dvh;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    background: #f4f7fc;
+
+    padding: 20px;
+
+    box-sizing: border-box;
+
+    overflow-y: auto;
+
+    z-index: 99999;
+}
+
+/* =========================================
+   VERIFICATION CARD
+========================================= */
+
+.ck-payment-verification-card {
+    width: 100%;
+    max-width: 440px;
+
+    margin: auto;
+
+    padding: 36px 30px;
+
+    background: #ffffff;
+
+    border: 1px solid #e5eaf2;
+
+    border-radius: 24px;
+
+    text-align: center;
+
+    box-shadow: 0 20px 65px rgba(47, 79, 138, 0.12);
+
+    animation: ckVerificationAppear 0.35s ease;
+
+    box-sizing: border-box;
+}
+
+/* =========================================
+   BRAND
+========================================= */
+
+.ck-verification-brand {
+    font-size: 28px;
+
+    font-weight: 800;
+
+    letter-spacing: -1px;
+
+    color: #263653;
+
+    margin-bottom: 32px;
+}
+
+.ck-verification-brand span {
+    color: #678cd1;
+}
+
+/* =========================================
+   ANIMATED ICON
+========================================= */
+
+.ck-payment-verification-icon {
+    position: relative;
+
+    width: 105px;
+    height: 105px;
+
+    margin: 0 auto 28px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    color: #678cd1;
+}
+
+.ck-payment-verification-icon svg {
+    position: relative;
+
+    z-index: 2;
+
+    animation: ckVerificationPulse 1.8s ease-in-out infinite;
+}
+
+.ck-payment-verification-spinner {
+    position: absolute;
+
+    inset: 0;
+
+    border: 4px solid #e6edfb;
+
+    border-top-color: #678cd1;
+
+    border-right-color: #678cd1;
+
+    border-radius: 50%;
+
+    animation: ckVerificationSpin 1s linear infinite;
+}
+
+.ck-verification-inner-ring {
+    position: absolute;
+
+    inset: 12px;
+
+    background: #eef3fc;
+
+    border-radius: 50%;
+}
+
+/* =========================================
+   CONTENT
+========================================= */
+
+.ck-payment-verification-card h2 {
+    color: #263653;
+
+    font-size: 25px;
+
+    font-weight: 700;
+
+    margin: 0 0 12px;
+}
+
+.ck-payment-verification-card p {
+    color: #64748b;
+
+    font-size: 15px;
+
+    line-height: 1.7;
+
+    margin: 0;
+}
+
+/* =========================================
+   ANIMATED DOTS
+========================================= */
+
+.ck-verification-dots {
+    display: flex;
+
+    justify-content: center;
+
+    gap: 7px;
+
+    margin: 26px 0;
+}
+
+.ck-verification-dots span {
+    width: 8px;
+
+    height: 8px;
+
+    background: #678cd1;
+
+    border-radius: 50%;
+
+    animation: ckVerificationBounce 1.2s infinite;
+}
+
+.ck-verification-dots span:nth-child(2) {
+    animation-delay: 0.15s;
+}
+
+.ck-verification-dots span:nth-child(3) {
+    animation-delay: 0.3s;
+}
+
+/* =========================================
+   WARNING
+========================================= */
+
+.ck-verification-warning {
+    padding: 14px;
+
+    background: #f1f5fd;
+
+    border: 1px solid #e1eafb;
+
+    color: #47689f;
+
+    font-size: 13px;
+
+    font-weight: 500;
+
+    border-radius: 12px;
+
+    line-height: 1.6;
+}
+
+/* =========================================
+   FOOTER
+========================================= */
+
+.ck-verification-footer {
+    margin-top: 25px;
+
+    padding-top: 20px;
+
+    border-top: 1px solid #e5eaf2;
+
+    font-size: 12px;
+
+    color: #94a3b8;
+}
+
+/* =========================================
+   ANIMATIONS
+========================================= */
+
+@keyframes ckVerificationSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes ckVerificationPulse {
+
+    0%,
+    100% {
+        transform: scale(1);
+    }
+
+    50% {
+        transform: scale(1.1);
+    }
+}
+
+@keyframes ckVerificationBounce {
+
+    0%,
+    60%,
+    100% {
+        transform: translateY(0);
+        opacity: 0.4;
+    }
+
+    30% {
+        transform: translateY(-8px);
+        opacity: 1;
+    }
+}
+
+@keyframes ckVerificationAppear {
+    from {
+        opacity: 0;
+        transform: translateY(15px) scale(0.96);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* =========================================
+   DARK MODE
+========================================= */
+
+.dark .ck-payment-verification-overlay,
+[data-theme="dark"] .ck-payment-verification-overlay {
+    background: #0f172a;
+}
+
+.dark .ck-payment-verification-card,
+[data-theme="dark"] .ck-payment-verification-card {
+    background: #172033;
+
+    border-color: #334155;
+}
+
+.dark .ck-verification-brand,
+[data-theme="dark"] .ck-verification-brand {
+    color: #ffffff;
+}
+
+.dark .ck-payment-verification-card h2,
+[data-theme="dark"] .ck-payment-verification-card h2 {
+    color: #ffffff;
+}
+
+.dark .ck-payment-verification-card p,
+[data-theme="dark"] .ck-payment-verification-card p {
+    color: #cbd5e1;
+}
+
+.dark .ck-verification-inner-ring,
+[data-theme="dark"] .ck-verification-inner-ring {
+    background: #263653;
+}
+
+.dark .ck-verification-warning,
+[data-theme="dark"] .ck-verification-warning {
+    background: #263653;
+
+    color: #bfdbfe;
+
+    border-color: #334155;
+}
+
+.dark .ck-verification-footer,
+[data-theme="dark"] .ck-verification-footer {
+    border-color: #334155;
+}
+
+/* =========================================
+   MOBILE RESPONSIVENESS
+========================================= */
+
+@media (max-width: 480px) {
+    .ck-payment-verification-card {
+        padding: 30px 20px;
+
+        border-radius: 20px;
+    }
+
+    .ck-payment-verification-card h2 {
+        font-size: 22px;
+    }
+
+    .ck-payment-verification-card p {
+        font-size: 14px;
+    }
+
+    .ck-payment-verification-icon {
+        width: 90px;
+
+        height: 90px;
+    }
+}
+
+/* =========================================
+   ACCESSIBILITY
+========================================= */
+
+@media (prefers-reduced-motion: reduce) {
+
+    .ck-payment-verification-spinner,
+    .ck-payment-verification-icon svg,
+    .ck-verification-dots span,
+    .ck-payment-verification-card {
+        animation: none;
+    }
+}

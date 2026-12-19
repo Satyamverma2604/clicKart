@@ -15,7 +15,7 @@ import ChangePassword from "../pages/ChangePassword";
 // Admin components
 import AdminRoute from "../admin/routes/AdminRoute";
 import AdminLayout from "../admin/components/AdminLayout/AdminLayout";
-import AdminPlaceholder from "../admin/pages/AdminPlaceholder";
+import ScrollToTop from "../components/common/ScrollToTop";
 import Dashboard from "../admin/pages/DashBoard/DashBoard";
 import Products from "../admin/pages/Products/Products";
 import Categories from "../admin/pages/Categories/Categories";
@@ -26,6 +26,7 @@ import Settings from "../admin/pages/Settings/Settings";
 function AppRoutes() {
   return (
     <BrowserRouter>
+      <ScrollToTop />
       <Routes>
         {/* Customer Routes */}
 
