@@ -14,18 +14,10 @@ const Home = () => {
         <HeroSection />
 
         <section className="ck-benefits">
-          <div>
-            <span>01</span> Curated finds
-          </div>
-          <div>
-            <span>02</span> Simple shopping
-          </div>
-          <div>
-            <span>03</span> Secure payments
-          </div>
-          <div>
-            <span>04</span> Made for you
-          </div>
+          <div>Curated finds</div>
+          <div>Simple shopping</div>
+          <div>Secure payments</div>
+          <div>Made for you</div>
         </section>
 
         <CategoriesSection />
