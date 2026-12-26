@@ -30,7 +30,6 @@ const CategoriesSection = () => (
           to={`/products?category=${encodeURIComponent(category.name)}`}
           className={`ck-category-card ck-category-${index + 1}`}
         >
-          <span className="ck-category-number">0{index + 1}</span>
           <span className="ck-category-symbol" aria-hidden="true">
             {category.symbol}
           </span>
